@@ -1,0 +1,62 @@
+name: Deploy to UpCloud Object Storage
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-upcloud
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SITE_DIR: ./dist
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Build
+        run: |
+          npm ci
+          npm run build
+
+      - name: Sync files to the bucket
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.UPCLOUD_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.UPCLOUD_S3_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL: ${{ secrets.UPCLOUD_S3_ENDPOINT }}
+          AWS_DEFAULT_REGION: ${{ vars.UPCLOUD_S3_REGION || 'europe-1' }}
+          # Required by UpCloud for AWS CLI 2.23.0+, otherwise uploads fail
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          BUCKET: ${{ vars.UPCLOUD_BUCKET }}
+        run: |
+          aws --version
+
+          # 1) Assets (everything except HTML): cache for a day
+          aws s3 sync "$SITE_DIR" "s3://$BUCKET" \
+            --exclude "*.html" \
+            --cache-control "public, max-age=86400" \
+            --delete
+
+          # 2) HTML: short cache so new content shows up quickly
+          aws s3 cp "$SITE_DIR" "s3://$BUCKET" \
+            --recursive \
+            --exclude "*" --include "*.html" \
+            --cache-control "public, max-age=300" \
+            --content-type "text/html; charset=utf-8"
