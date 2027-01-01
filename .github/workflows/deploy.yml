@@ -31,6 +31,8 @@ jobs:
           cache: npm
 
       - name: Build
+        env:
+          VITE_SITE_URL: ${{ vars.VITE_SITE_URL }}
         run: |
           npm ci
           npm run build
